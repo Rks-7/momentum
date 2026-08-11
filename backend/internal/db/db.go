@@ -15,7 +15,7 @@ type dbLogger struct{}
 
 func (l *dbLogger) Log(ctx context.Context, level tracelog.LogLevel, msg string, data map[string]any) {
 	sql, hasSQL := data["sql"]
-	args, hasArgs := data["args"]
+	args := data["args"]
 	duration, hasDuration := data["time"]
 
 	if hasSQL && hasDuration {
