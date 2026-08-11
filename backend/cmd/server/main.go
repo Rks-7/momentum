@@ -40,6 +40,7 @@ func main() {
 		log.Fatalf("database connection failed: %v", err)
 	}
 	defer pool.Close()
+	log.Println("Database successfully connected!")
 
 	m := mailer.New(cfg)
 	authRepo := auth.NewRepo(pool)

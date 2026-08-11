@@ -42,5 +42,9 @@ func (m *Mailer) SendOTP(toEmail, code string) error {
 	addr := fmt.Sprintf("%s:%d", m.cfg.SMTPHost, m.cfg.SMTPPort)
 	auth := smtp.PlainAuth("", m.cfg.SMTPUser, m.cfg.SMTPPass, m.cfg.SMTPHost)
 
-	return smtp.SendMail(addr, auth, m.cfg.SMTPUser, []string{toEmail}, []byte(body))
+	err := smtp.SendMail(addr, auth, m.cfg.SMTPUser, []string{toEmail}, []byte(body))
+	if err != nil {
+		fmt.Printf("[mailer] SMTP sending failed for %s: %v\n", toEmail, err)
+	}
+	return err
 }
