@@ -2,6 +2,7 @@ package auth
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 	"time"
 
@@ -25,6 +26,7 @@ func NewHandler(repo *Repo, m *mailer.Mailer, cfg config.Config) *Handler {
 // user row and emails a 6-digit OTP.
 // -------------------------------------------------------------------
 func (h *Handler) Register(c *gin.Context) {
+	log.Println("[auth] Entering Register API")
 	var req RegisterRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "valid email is required"})
@@ -62,6 +64,7 @@ func (h *Handler) Register(c *gin.Context) {
 		return
 	}
 
+	log.Printf("[auth] Successfully processed Register for: %s", req.Email)
 	c.JSON(http.StatusOK, gin.H{"message": "verification code sent"})
 }
 
@@ -77,6 +80,7 @@ func (h *Handler) issueAndSendOTP(c *gin.Context, userID, email string) error {
 }
 
 func (h *Handler) ResendOTP(c *gin.Context) {
+	log.Println("[auth] Entering ResendOTP API")
 	var req RegisterRequest // { email }
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "valid email is required"})
@@ -89,6 +93,7 @@ func (h *Handler) ResendOTP(c *gin.Context) {
 		return
 	}
 	_ = h.issueAndSendOTP(c, user.ID, user.Email)
+	log.Printf("[auth] Successfully generated forgot password OTP for: %s", req.Email)
 	c.JSON(http.StatusOK, gin.H{"message": "if that account exists, a new code has been sent"})
 }
 
@@ -97,6 +102,7 @@ func (h *Handler) ResendOTP(c *gin.Context) {
 // (NOT a real session) that authorizes only the set-password step.
 // -------------------------------------------------------------------
 func (h *Handler) VerifyOTP(c *gin.Context) {
+	log.Println("[auth] Entering VerifyOTP API")
 	var req VerifyOTPRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "email and 6-digit code are required"})
@@ -140,6 +146,7 @@ func (h *Handler) VerifyOTP(c *gin.Context) {
 		return
 	}
 
+	log.Printf("[auth] Successfully verified OTP for: %s", req.Email)
 	c.JSON(http.StatusOK, gin.H{"pending_token": pendingToken})
 }
 
@@ -148,6 +155,7 @@ func (h *Handler) VerifyOTP(c *gin.Context) {
 // completes registration and immediately logs the user in.
 // -------------------------------------------------------------------
 func (h *Handler) SetPassword(c *gin.Context) {
+	log.Println("[auth] Entering SetPassword API")
 	var req SetPasswordRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "password must be at least 8 characters"})
@@ -184,6 +192,7 @@ func (h *Handler) SetPassword(c *gin.Context) {
 // -------------------------------------------------------------------
 
 func (h *Handler) ForgotPassword(c *gin.Context) {
+	log.Println("[auth] Entering ForgotPassword API")
 	var req RegisterRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "valid email is required"})
@@ -231,6 +240,7 @@ type ResetPasswordRequest struct {
 }
 
 func (h *Handler) ResetPassword(c *gin.Context) {
+	log.Println("[auth] Entering ResetPassword API")
 	var req ResetPasswordRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "email, code, and a new password (min 8 chars) are required"})
@@ -280,14 +290,15 @@ func (h *Handler) ResetPassword(c *gin.Context) {
 		return
 	}
 
-	// Terminate all existing sessions? We probably should for security, but for now we'll just log them in.
-	h.respondWithNewSession(c, user.ID)
+	log.Printf("[auth] Successfully reset password for email: %s", req.Email)
+	c.JSON(http.StatusOK, gin.H{"message": "password reset successfully, please log in"})
 }
 
 // -------------------------------------------------------------------
 // Ongoing login: email + password only.
 // -------------------------------------------------------------------
 func (h *Handler) Login(c *gin.Context) {
+	log.Println("[auth] Entering Login API")
 	var req LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "email and password are required"})
@@ -321,6 +332,7 @@ func (h *Handler) Login(c *gin.Context) {
 }
 
 func (h *Handler) Refresh(c *gin.Context) {
+	log.Println("[auth] Entering Refresh API")
 	var req RefreshRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "refresh_token is required"})
@@ -341,6 +353,7 @@ func (h *Handler) Refresh(c *gin.Context) {
 }
 
 func (h *Handler) Logout(c *gin.Context) {
+	log.Println("[auth] Entering Logout API")
 	var req RefreshRequest
 	if err := c.ShouldBindJSON(&req); err == nil {
 		tokenHash := HashOTP(req.RefreshToken)
@@ -379,6 +392,7 @@ func (h *Handler) respondWithNewSession(c *gin.Context, userID string) {
 		displayName = *user.DisplayName
 	}
 
+	log.Printf("[auth] Successfully set password and logged in user: %s", user.ID)
 	c.JSON(http.StatusOK, AuthResponse{
 		AccessToken:  access,
 		RefreshToken: refresh,
