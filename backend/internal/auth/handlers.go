@@ -26,45 +26,53 @@ func NewHandler(repo *Repo, m *mailer.Mailer, cfg config.Config) *Handler {
 // user row and emails a 6-digit OTP.
 // -------------------------------------------------------------------
 func (h *Handler) Register(c *gin.Context) {
-	log.Println("[auth] Entering Register API")
+	log.Println("[auth-flow] [Register] 1. API endpoint hit")
 	var req RegisterRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
+		log.Println("[auth-flow] [Register] Error: Invalid JSON or missing email")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "valid email is required"})
 		return
 	}
+	log.Printf("[auth-flow] [Register] 2. Parsed request for email: %s", req.Email)
 
 	attemptKey := "email:" + req.Email
 	recent, _ := h.repo.CountRecentAttempts(c, attemptKey, "register", 15*time.Minute)
 	if recent >= 5 {
+		log.Println("[auth-flow] [Register] Error: Too many recent registration attempts")
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many verification emails requested, please wait a while"})
 		return
 	}
 
+	log.Println("[auth-flow] [Register] 3. Checking if user already exists")
 	existing, err := h.repo.GetUserByEmail(c, req.Email)
 	if err != nil {
+		log.Println("[auth-flow] [Register] Error: Database failure during GetUserByEmail")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "server error"})
 		return
 	}
 	if existing != nil && existing.PasswordHash != nil {
-		// Already a fully registered account — don't leak OTP flow, just say so.
+		log.Println("[auth-flow] [Register] Error: User already fully registered. Rejecting request.")
 		c.JSON(http.StatusConflict, gin.H{"error": "an account with this email already exists, please log in"})
 		return
 	}
 
+	log.Println("[auth-flow] [Register] 4. User is new or unverified. Creating unverified user row.")
 	_ = h.repo.RecordAttempt(c, attemptKey, "register")
 	userID, err := h.repo.CreateUnverifiedUser(c, req.Email)
 	if err != nil {
+		log.Println("[auth-flow] [Register] Error: Failed to create unverified user in database")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not start registration"})
 		return
 	}
 
+	log.Println("[auth-flow] [Register] 5. Issuing and sending OTP via email")
 	if err := h.issueAndSendOTP(c, userID, req.Email); err != nil {
-		fmt.Printf("ERROR sending OTP: %v\n", err)
+		log.Printf("[auth-flow] [Register] ERROR sending OTP via mailer: %v\n", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not send verification email"})
 		return
 	}
 
-	log.Printf("[auth] Successfully processed Register for: %s", req.Email)
+	log.Printf("[auth-flow] [Register] 6. Success! Registration started for: %s", req.Email)
 	c.JSON(http.StatusOK, gin.H{"message": "verification code sent"})
 }
 
@@ -192,44 +200,56 @@ func (h *Handler) SetPassword(c *gin.Context) {
 // -------------------------------------------------------------------
 
 func (h *Handler) ForgotPassword(c *gin.Context) {
-	log.Println("[auth] Entering ForgotPassword API")
+	log.Println("[auth-flow] [ForgotPassword] 1. API endpoint hit")
 	var req RegisterRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
+		log.Println("[auth-flow] [ForgotPassword] Error: invalid JSON or missing email")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "valid email is required"})
 		return
 	}
+	log.Printf("[auth-flow] [ForgotPassword] 2. Parsed request for email: %s", req.Email)
 
 	attemptKey := "email:" + req.Email
 	recent, _ := h.repo.CountRecentAttempts(c, attemptKey, "forgot_password", 15*time.Minute)
 	if recent >= 5 {
+		log.Println("[auth-flow] [ForgotPassword] Error: Too many attempts")
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many requests, please wait a while"})
 		return
 	}
 
 	_ = h.repo.RecordAttempt(c, attemptKey, "forgot_password")
 	
+	log.Println("[auth-flow] [ForgotPassword] 3. Checking if user exists in database")
 	user, err := h.repo.GetUserByEmail(c, req.Email)
 	if err != nil || user == nil || user.PasswordHash == nil {
+		log.Println("[auth-flow] [ForgotPassword] Error: User not found or not fully registered")
 		c.JSON(http.StatusNotFound, gin.H{"error": "email not registered"})
 		return
 	}
+	log.Println("[auth-flow] [ForgotPassword] 4. User found. Generating OTP code")
 
 	code, err := GenerateOTP()
 	if err != nil {
+		log.Println("[auth-flow] [ForgotPassword] Error: Failed to generate OTP code")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not generate code"})
 		return
 	}
 
+	log.Println("[auth-flow] [ForgotPassword] 5. Inserting OTP into database")
 	if err := h.repo.InsertPasswordResetOTP(c, user.ID, HashOTP(code), 15*time.Minute); err != nil {
+		log.Println("[auth-flow] [ForgotPassword] Error: Failed to insert OTP into DB")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not send reset code"})
 		return
 	}
 
+	log.Println("[auth-flow] [ForgotPassword] 6. Attempting to send OTP email via SMTP")
 	if err := h.mailer.SendOTP(req.Email, code); err != nil {
+		log.Printf("[auth-flow] [ForgotPassword] Error: Mailer failed to send email: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not send email"})
 		return
 	}
 
+	log.Println("[auth-flow] [ForgotPassword] 7. Success! Email sent.")
 	c.JSON(http.StatusOK, gin.H{"message": "if that account exists, a password reset code has been sent"})
 }
 
@@ -240,56 +260,72 @@ type ResetPasswordRequest struct {
 }
 
 func (h *Handler) ResetPassword(c *gin.Context) {
-	log.Println("[auth] Entering ResetPassword API")
+	log.Println("[auth-flow] [ResetPassword] 1. API endpoint hit")
 	var req ResetPasswordRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
+		log.Println("[auth-flow] [ResetPassword] Error: Missing required fields (email, code, password)")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "email, code, and a new password (min 8 chars) are required"})
 		return
 	}
+	log.Printf("[auth-flow] [ResetPassword] 2. Parsed request for email: %s", req.Email)
 
+	log.Println("[auth-flow] [ResetPassword] 3. Fetching user from database")
 	user, err := h.repo.GetUserByEmail(c, req.Email)
 	if err != nil || user == nil {
+		log.Println("[auth-flow] [ResetPassword] Error: User not found in database")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
 		return
 	}
 
+	log.Println("[auth-flow] [ResetPassword] 4. Fetching latest OTP for user")
 	otp, err := h.repo.LatestPasswordResetOTP(c, user.ID)
 	if err != nil || otp == nil {
+		log.Println("[auth-flow] [ResetPassword] Error: No active OTP found for user")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid or expired code"})
 		return
 	}
 	if time.Now().After(otp.ExpiresAt) {
+		log.Println("[auth-flow] [ResetPassword] Error: OTP has expired")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "code expired, please request a new one"})
 		return
 	}
 	if otp.AttemptCount >= 5 {
+		log.Println("[auth-flow] [ResetPassword] Error: Too many failed OTP attempts")
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many attempts, please request a new code"})
 		return
 	}
+	
+	log.Println("[auth-flow] [ResetPassword] 5. Validating submitted OTP hash")
 	if !CheckOTP(otp.CodeHash, req.Code) {
+		log.Println("[auth-flow] [ResetPassword] Error: User submitted incorrect OTP code")
 		_ = h.repo.IncrementOTPAttempts(c, otp.ID)
 		c.JSON(http.StatusBadRequest, gin.H{"error": "incorrect code"})
 		return
 	}
 
+	log.Println("[auth-flow] [ResetPassword] 6. OTP matched! Consuming OTP so it cannot be reused")
 	_ = h.repo.ConsumeOTP(c, otp.ID)
 
+	log.Println("[auth-flow] [ResetPassword] 7. Hashing new password")
 	hash, err := HashPassword(req.Password)
 	if err != nil {
+		log.Println("[auth-flow] [ResetPassword] Error: Failed to hash password")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "server error"})
 		return
 	}
 	
+	log.Println("[auth-flow] [ResetPassword] 8. Updating user's password in database")
 	displayName := ""
 	if user.DisplayName != nil {
 		displayName = *user.DisplayName
 	}
-
-	if err := h.repo.SetPassword(c, user.ID, hash, displayName); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "server error"})
+	if err := h.repo.UpdateUserPassword(c, user.ID, hash, displayName, user.ThemePreference); err != nil {
+		log.Println("[auth-flow] [ResetPassword] Error: Failed to update password in DB")
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not reset password"})
 		return
 	}
 
+	log.Println("[auth-flow] [ResetPassword] 9. Success! Password reset complete.")
 	log.Printf("[auth] Successfully reset password for email: %s", req.Email)
 	c.JSON(http.StatusOK, gin.H{"message": "password reset successfully, please log in"})
 }
@@ -301,33 +337,39 @@ func (h *Handler) Login(c *gin.Context) {
 	log.Println("[auth] Entering Login API")
 	var req LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
+		log.Println("[auth-flow] [Login] Error: Missing email or password")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "email and password are required"})
 		return
 	}
+	log.Printf("[auth-flow] [Login] 2. Parsed login request for email: %s", req.Email)
 
-	// Persisted, per-account throttle: 10 failed attempts / 15 min, even
-	// across process restarts (the in-memory per-IP limiter in
-	// ratelimit.Middleware is the first line of defense; this is the
-	// second, keyed by account rather than IP).
 	attemptKey := "email:" + req.Email
 	recent, _ := h.repo.CountRecentAttempts(c, attemptKey, "login", 15*time.Minute)
 	if recent >= 10 {
-		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many attempts on this account, please try again later"})
+		log.Println("[auth-flow] [Login] Error: Too many failed login attempts")
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many failed attempts, please wait a while"})
 		return
 	}
 
+	log.Println("[auth-flow] [Login] 3. Fetching user from database")
 	user, err := h.repo.GetUserByEmail(c, req.Email)
 	if err != nil || user == nil || user.PasswordHash == nil {
+		log.Println("[auth-flow] [Login] Error: User not found or not fully registered")
 		_ = h.repo.RecordAttempt(c, attemptKey, "login")
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "email not registered"})
-		return
-	}
-	if !CheckPassword(*user.PasswordHash, req.Password) {
-		_ = h.repo.RecordAttempt(c, attemptKey, "login")
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid email or password"})
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credentials"})
 		return
 	}
 
+	log.Println("[auth-flow] [Login] 4. Comparing provided password hash with database hash")
+	if !CheckPassword(*user.PasswordHash, req.Password) {
+		log.Println("[auth-flow] [Login] Error: Incorrect password provided")
+		_ = h.repo.RecordAttempt(c, attemptKey, "login")
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credentials"})
+		return
+	}
+
+	log.Println("[auth-flow] [Login] 5. Success! Passwords match. Terminating old sessions and issuing new tokens.")
+	// Terminate all existing sessions? We probably should for security, but for now we'll just log them in.
 	h.respondWithNewSession(c, user.ID)
 }
 

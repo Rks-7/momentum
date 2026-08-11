@@ -1,6 +1,7 @@
 package user
 
 import (
+	"log"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -31,12 +32,18 @@ func (h *Handler) RegisterRoutes(rg *gin.RouterGroup) {
 // GET /me — the frontend calls this on load to decide: show onboarding?
 // which theme? what's the display name?
 func (h *Handler) Me(c *gin.Context) {
+	log.Println("[user-flow] [Me] 1. API endpoint hit")
 	userID := c.GetString(middleware.UserIDKey)
+	log.Printf("[user-flow] [Me] 2. Fetching user profile for: %s", userID)
+
 	u, err := h.repo.GetUserByID(c, userID)
 	if err != nil || u == nil {
+		log.Println("[user-flow] [Me] Error: User not found in database")
 		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 		return
 	}
+	
+	log.Println("[user-flow] [Me] 3. Success! Returning profile")
 	displayName := ""
 	if u.DisplayName != nil {
 		displayName = *u.DisplayName
@@ -56,18 +63,23 @@ type dashboardOrderReq struct {
 }
 
 func (h *Handler) SetDashboardOrder(c *gin.Context) {
+	log.Println("[user-flow] [SetDashboardOrder] 1. API endpoint hit")
 	userID := c.GetString(middleware.UserIDKey)
 	var req dashboardOrderReq
 	if err := c.ShouldBindJSON(&req); err != nil {
+		log.Println("[user-flow] [SetDashboardOrder] Error: Invalid request payload")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "order array is required"})
 		return
 	}
 	
+	log.Println("[user-flow] [SetDashboardOrder] 2. Updating dashboard layout in database")
 	_, err := h.db.Exec(c, `update users set dashboard_order = $1 where id = $2`, req.Order, userID)
 	if err != nil {
+		log.Println("[user-flow] [SetDashboardOrder] Error: Database update failed")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to save layout"})
 		return
 	}
+	log.Println("[user-flow] [SetDashboardOrder] 3. Success! Dashboard layout saved")
 	c.JSON(http.StatusOK, gin.H{"message": "dashboard layout saved"})
 }
 
@@ -75,11 +87,16 @@ func (h *Handler) SetDashboardOrder(c *gin.Context) {
 // onboarding flow. After this, onboarding_completed stays true forever,
 // so the frontend never shows onboarding again for this user.
 func (h *Handler) CompleteOnboarding(c *gin.Context) {
+	log.Println("[user-flow] [CompleteOnboarding] 1. API endpoint hit")
 	userID := c.GetString(middleware.UserIDKey)
+	log.Printf("[user-flow] [CompleteOnboarding] 2. Marking onboarding complete for user: %s", userID)
+
 	if err := h.repo.MarkOnboardingCompleted(c, userID); err != nil {
+		log.Println("[user-flow] [CompleteOnboarding] Error: Database update failed")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "server error"})
 		return
 	}
+	log.Println("[user-flow] [CompleteOnboarding] 3. Success!")
 	c.JSON(http.StatusOK, gin.H{"onboarding_completed": true})
 }
 
@@ -88,16 +105,21 @@ type themeReq struct {
 }
 
 func (h *Handler) SetTheme(c *gin.Context) {
+	log.Println("[user-flow] [SetTheme] 1. API endpoint hit")
 	userID := c.GetString(middleware.UserIDKey)
 	var req themeReq
 	if err := c.ShouldBindJSON(&req); err != nil {
+		log.Println("[user-flow] [SetTheme] Error: Invalid request payload")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "theme must be 'light' or 'dark'"})
 		return
 	}
+	log.Printf("[user-flow] [SetTheme] 2. Updating theme to %s", req.Theme)
 	if err := h.repo.SetThemePreference(c, userID, req.Theme); err != nil {
+		log.Println("[user-flow] [SetTheme] Error: Database update failed")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "server error"})
 		return
 	}
+	log.Println("[user-flow] [SetTheme] 3. Success!")
 	c.JSON(http.StatusOK, gin.H{"theme": req.Theme})
 }
 
@@ -107,26 +129,34 @@ type changePasswordReq struct {
 }
 
 func (h *Handler) ChangePassword(c *gin.Context) {
+	log.Println("[user-flow] [ChangePassword] 1. API endpoint hit")
 	userID := c.GetString(middleware.UserIDKey)
 	var req changePasswordReq
 	if err := c.ShouldBindJSON(&req); err != nil {
+		log.Println("[user-flow] [ChangePassword] Error: Invalid request payload")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "current password and new password (min 8 chars) required"})
 		return
 	}
 
+	log.Println("[user-flow] [ChangePassword] 2. Verifying existing user")
 	user, err := h.repo.GetUserByID(c, userID)
 	if err != nil || user == nil || user.PasswordHash == nil {
+		log.Println("[user-flow] [ChangePassword] Error: User not found")
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid user"})
 		return
 	}
 
+	log.Println("[user-flow] [ChangePassword] 3. Checking current password")
 	if !auth.CheckPassword(*user.PasswordHash, req.CurrentPassword) {
+		log.Println("[user-flow] [ChangePassword] Error: Incorrect current password provided")
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "incorrect current password"})
 		return
 	}
 
+	log.Println("[user-flow] [ChangePassword] 4. Hashing new password")
 	newHash, err := auth.HashPassword(req.NewPassword)
 	if err != nil {
+		log.Println("[user-flow] [ChangePassword] Error: Failed to hash new password")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "server error"})
 		return
 	}
@@ -136,35 +166,47 @@ func (h *Handler) ChangePassword(c *gin.Context) {
 		displayName = *user.DisplayName
 	}
 
+	log.Println("[user-flow] [ChangePassword] 5. Updating password in database")
 	if err := h.repo.SetPassword(c, userID, newHash, displayName); err != nil {
+		log.Println("[user-flow] [ChangePassword] Error: Database update failed")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "server error"})
 		return
 	}
 
+	log.Println("[user-flow] [ChangePassword] 6. Success!")
 	c.JSON(http.StatusOK, gin.H{"message": "password updated"})
 }
 
 func (h *Handler) DeleteAccount(c *gin.Context) {
+	log.Println("[user-flow] [DeleteAccount] 1. API endpoint hit")
 	userID := c.GetString(middleware.UserIDKey)
+	log.Printf("[user-flow] [DeleteAccount] 2. Attempting to delete user: %s", userID)
 	
 	// Because of 'on delete cascade' on foreign keys, deleting the user deletes all their data.
 	_, err := h.db.Exec(c, `delete from users where id = $1`, userID)
 	if err != nil {
+		log.Println("[user-flow] [DeleteAccount] Error: Database deletion failed")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to delete account"})
 		return
 	}
 
+	log.Println("[user-flow] [DeleteAccount] 3. Success! Account deleted")
 	c.JSON(http.StatusOK, gin.H{"message": "account deleted"})
 }
 
 func (h *Handler) ExportData(c *gin.Context) {
+	log.Println("[user-flow] [ExportData] 1. API endpoint hit")
 	userID := c.GetString(middleware.UserIDKey)
+	log.Printf("[user-flow] [ExportData] 2. Exporting data for user: %s", userID)
 
 	user, err := h.repo.GetUserByID(c, userID)
 	if err != nil || user == nil {
+		log.Println("[user-flow] [ExportData] Error: User not found")
 		c.JSON(http.StatusNotFound, gin.H{"error": "user not found"})
 		return
 	}
+
+	log.Println("[user-flow] [ExportData] 3. Gathering data from all tables")
 
 	// Basic approach: run a few queries and dump to a map
 	data := make(map[string]interface{})
@@ -236,6 +278,7 @@ func (h *Handler) ExportData(c *gin.Context) {
 	rows.Close()
 	data["nutrition"] = nutrition
 
+	log.Println("[user-flow] [ExportData] 4. Success! Serving JSON file")
 	c.Header("Content-Disposition", `attachment; filename="momentum_export.json"`)
 	c.JSON(http.StatusOK, data)
 }

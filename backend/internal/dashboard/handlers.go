@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"log"
 	"net/http"
 	"time"
 
@@ -72,11 +73,13 @@ var quotes = []string{
 }
 
 func (h *Handler) Get(c *gin.Context) {
+	log.Println("[dashboard-flow] [Get] 1. API endpoint hit")
 	userID := c.GetString(middleware.UserIDKey)
 	rangeParam := c.Query("range")
 	if rangeParam == "" {
 		rangeParam = "week"
 	}
+	log.Printf("[dashboard-flow] [Get] 2. Generating dashboard for user: %s with range: %s", userID, rangeParam)
 
 	now := time.Now().UTC()
 	var currentStart, currentEnd, previousStart, previousEnd time.Time
@@ -102,6 +105,7 @@ func (h *Handler) Get(c *gin.Context) {
 		previousStart = currentStart.AddDate(0, 0, -7)
 	}
 
+	log.Println("[dashboard-flow] [Get] 3. Fetching basic user stats")
 	var s Summary
 	s.Range = rangeParam
 
@@ -110,7 +114,7 @@ func (h *Handler) Get(c *gin.Context) {
 	_ = h.db.QueryRow(c, `select count(*) from habits where user_id = $1`, userID).Scan(&s.HabitsTotal)
 	_ = h.db.QueryRow(c, `select coalesce(max(streak), 0) from habits where user_id = $1`, userID).Scan(&s.LongestHabitStreak)
 
-	// Trends
+	log.Println("[dashboard-flow] [Get] 4. Fetching habit and workout trends")
 	_ = h.db.QueryRow(c, `
 		select count(*) from habit_completions hc join habits h on h.id = hc.habit_id
 		where h.user_id = $1 and hc.completed_on >= $2::date and hc.completed_on <= $3::date
@@ -128,6 +132,8 @@ func (h *Handler) Get(c *gin.Context) {
 		select count(*), coalesce(sum(duration_min), 0) from workouts 
 		where user_id = $1 and performed_at >= $2 and performed_at < $3
 	`, userID, previousStart, previousEnd).Scan(&s.Workouts.Previous, &s.Minutes.Previous)
+
+	log.Println("[dashboard-flow] [Get] 5. Fetching goal and task trends")
 
 	_ = h.db.QueryRow(c, `
 		select count(*) from goals g where user_id = $1 and (select count(*) from goal_milestones where goal_id = g.id) = (select count(*) from goal_milestones where goal_id = g.id and done) and (select count(*) from goal_milestones where goal_id = g.id) > 0
@@ -155,9 +161,11 @@ func (h *Handler) Get(c *gin.Context) {
 	_ = h.db.QueryRow(c, `select count(*) from user_badges where user_id = $1 and unlocked_at >= $2 and unlocked_at <= $3`, userID, currentStart, currentEnd).Scan(&s.BadgesUnlocked.Current)
 	_ = h.db.QueryRow(c, `select count(*) from user_badges where user_id = $1 and unlocked_at >= $2 and unlocked_at < $3`, userID, previousStart, previousEnd).Scan(&s.BadgesUnlocked.Previous)
 
+	log.Println("[dashboard-flow] [Get] 6. Fetching level and XP")
 	_, _ = h.db.Exec(c, `insert into user_stats (user_id) values ($1) on conflict (user_id) do nothing`, userID)
 	_ = h.db.QueryRow(c, `select level, xp, xp_to_next from user_stats where user_id = $1`, userID).Scan(&s.Level, &s.XP, &s.XPToNext)
 
+	log.Println("[dashboard-flow] [Get] 7. Fetching activity heatmap and timeline")
 	// Heatmap: last 6 months
 	sixMonthsAgo := now.AddDate(0, -6, 0).Format("2006-01-02")
 	rows, _ := h.db.Query(c, `
@@ -202,5 +210,6 @@ func (h *Handler) Get(c *gin.Context) {
 
 	s.Quote = quotes[now.YearDay()%len(quotes)]
 
+	log.Println("[dashboard-flow] [Get] 8. Success! Returning dashboard payload")
 	c.JSON(http.StatusOK, s)
 }

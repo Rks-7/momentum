@@ -2,6 +2,7 @@ package report
 
 import (
 	"fmt"
+	"log"
 	"math"
 	"net/http"
 	"time"
@@ -121,11 +122,13 @@ type Report struct {
 }
 
 func (h *Handler) Get(c *gin.Context) {
+	log.Println("[report-flow] [Get] 1. API endpoint hit")
 	userID := c.GetString(middleware.UserIDKey)
 	rangeParam := c.Query("range")
 	if rangeParam == "" {
 		rangeParam = "week"
 	}
+	log.Printf("[report-flow] [Get] 2. Generating report for user: %s with range: %s", userID, rangeParam)
 
 	now := time.Now().UTC()
 	var currentStart, currentEnd, previousStart, previousEnd time.Time
@@ -154,11 +157,14 @@ func (h *Handler) Get(c *gin.Context) {
 	r.PeriodEnd = currentEnd.Format("2006-01-02")
 	r.GeneratedAt = now.Format(time.RFC3339)
 
+	log.Println("[report-flow] [Get] 3. Fetching display name and basic summary stats")
 	_ = h.db.QueryRow(c, `select coalesce(display_name, '') from users where id = $1`, userID).Scan(&r.DisplayName)
 
 	// ---- Summary Stats ----
 	_ = h.db.QueryRow(c, `select count(*) from habits where user_id = $1`, userID).Scan(&r.HabitsTotal)
 	_ = h.db.QueryRow(c, `select coalesce(max(streak), 0) from habits where user_id = $1`, userID).Scan(&r.LongestHabitStreak)
+
+	log.Println("[report-flow] [Get] 4. Fetching habit and workout trends")
 
 	csf := currentStart.Format("2006-01-02")
 	cef := currentEnd.Format("2006-01-02")
@@ -188,6 +194,8 @@ func (h *Handler) Get(c *gin.Context) {
 		where w.user_id = $1 and w.performed_at >= $2 and w.performed_at < $3
 	`, userID, previousStart, previousEnd).Scan(&r.Volume.Previous)
 
+	log.Println("[report-flow] [Get] 5. Fetching goal and task trends")
+
 	_ = h.db.QueryRow(c, `select count(*) from goals g where user_id = $1 and (select count(*) from goal_milestones where goal_id = g.id) = (select count(*) from goal_milestones where goal_id = g.id and done) and (select count(*) from goal_milestones where goal_id = g.id) > 0 and updated_at >= $2 and updated_at <= $3`, userID, currentStart, currentEnd).Scan(&r.GoalsCompleted.Current)
 	_ = h.db.QueryRow(c, `select count(*) from goals g where user_id = $1 and (select count(*) from goal_milestones where goal_id = g.id) = (select count(*) from goal_milestones where goal_id = g.id and done) and (select count(*) from goal_milestones where goal_id = g.id) > 0 and updated_at >= $2 and updated_at < $3`, userID, previousStart, previousEnd).Scan(&r.GoalsCompleted.Previous)
 
@@ -203,6 +211,7 @@ func (h *Handler) Get(c *gin.Context) {
 	_, _ = h.db.Exec(c, `insert into user_stats (user_id) values ($1) on conflict (user_id) do nothing`, userID)
 	_ = h.db.QueryRow(c, `select level, xp, xp_to_next from user_stats where user_id = $1`, userID).Scan(&r.Level, &r.XP, &r.XPToNext)
 
+	log.Println("[report-flow] [Get] 6. Calculating consistency score")
 	// ---- Consistency Score ----
 	r.TotalDays = int(currentEnd.Sub(currentStart).Hours()/24) + 1
 	_ = h.db.QueryRow(c, `
@@ -214,6 +223,7 @@ func (h *Handler) Get(c *gin.Context) {
 		r.ConsistencyScore = int(math.Round(float64(r.ActiveDays) / float64(r.TotalDays) * 100))
 	}
 
+	log.Println("[report-flow] [Get] 7. Fetching detailed habit breakdown")
 	// ---- Habit Breakdown ----
 	hrows, _ := h.db.Query(c, `
 		select h.name, h.category, h.streak,
@@ -404,8 +414,10 @@ func (h *Handler) Get(c *gin.Context) {
 	r.DailyStats = dailyStats
 
 	// ---- Auto-generated Insights ----
+	log.Println("[report-flow] [Get] 8. Generating personalized insights")
 	r.Insights = generateInsights(r)
 
+	log.Println("[report-flow] [Get] 9. Success! Returning report payload")
 	c.JSON(http.StatusOK, r)
 }
 

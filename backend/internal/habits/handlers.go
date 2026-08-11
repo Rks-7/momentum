@@ -2,6 +2,7 @@ package habits
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"time"
 
@@ -50,15 +51,20 @@ func (h *Handler) RegisterRoutes(rg *gin.RouterGroup) {
 // History returns every completion date for a single habit, so the
 // frontend can render a month-by-month heatmap.
 func (h *Handler) History(c *gin.Context) {
+	log.Println("[habits-flow] [History] 1. API endpoint hit")
 	userID := c.GetString(middleware.UserIDKey)
 	habitID := c.Param("id")
 
+	log.Printf("[habits-flow] [History] 2. Checking if user owns habit %s", habitID)
 	var owns bool
 	_ = h.db.QueryRow(c, `select exists(select 1 from habits where id = $1 and user_id = $2)`, habitID, userID).Scan(&owns)
 	if !owns {
+		log.Println("[habits-flow] [History] Error: Habit not found or access denied")
 		c.JSON(http.StatusNotFound, gin.H{"error": "habit not found"})
 		return
 	}
+
+	log.Println("[habits-flow] [History] 3. Fetching completion history from database")
 
 	rows, err := h.db.Query(c, `
 		select completed_on from habit_completions where habit_id = $1 order by completed_on asc
@@ -93,12 +99,15 @@ type createReq struct {
 }
 
 func (h *Handler) Create(c *gin.Context) {
+	log.Println("[habits-flow] [Create] 1. API endpoint hit")
 	userID := c.GetString(middleware.UserIDKey)
 	var req createReq
 	if err := c.ShouldBindJSON(&req); err != nil {
+		log.Println("[habits-flow] [Create] Error: Invalid JSON or missing required fields")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "name and category are required"})
 		return
 	}
+	log.Printf("[habits-flow] [Create] 2. Validated request for habit: %s", req.Name)
 	if req.FrequencyType == "" {
 		req.FrequencyType = "daily"
 	}
@@ -112,20 +121,25 @@ func (h *Handler) Create(c *gin.Context) {
 		values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8) returning id
 	`, userID, req.Name, req.Category, req.FrequencyType, string(freqDaysJSON), req.FrequencyCount, req.ReminderTime, req.GoalID).Scan(&id)
 	if err != nil {
+		log.Printf("[habits-flow] [Create] Error: Database insertion failed: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not create habit: " + err.Error()})
 		return
 	}
+	log.Printf("[habits-flow] [Create] 4. Success! Created habit %s", id)
 	c.JSON(http.StatusCreated, gin.H{"id": id})
 }
 
 func (h *Handler) List(c *gin.Context) {
+	log.Println("[habits-flow] [List] 1. API endpoint hit")
 	userID := c.GetString(middleware.UserIDKey)
 
+	log.Printf("[habits-flow] [List] 2. Fetching all habits for user: %s", userID)
 	rows, err := h.db.Query(c, `
 		select id, name, category, streak, frequency_type, frequency_days, frequency_count, reminder_time, position, goal_id 
 		from habits where user_id = $1 order by position asc, created_at asc
 	`, userID)
 	if err != nil {
+		log.Println("[habits-flow] [List] Error: Failed to fetch habits from database")
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not load habits"})
 		return
 	}
@@ -195,16 +209,21 @@ func (h *Handler) List(c *gin.Context) {
 // farming via toggle-spam) — awards XP and checks whether any badge
 // condition is now met.
 func (h *Handler) ToggleToday(c *gin.Context) {
+	log.Println("[habits-flow] [ToggleToday] 1. API endpoint hit")
 	userID := c.GetString(middleware.UserIDKey)
 	habitID := c.Param("id")
 	today := time.Now().UTC().Format("2006-01-02")
+	log.Printf("[habits-flow] [ToggleToday] 2. Checking habit %s for today (%s)", habitID, today)
 
 	var owns bool
 	_ = h.db.QueryRow(c, `select exists(select 1 from habits where id = $1 and user_id = $2)`, habitID, userID).Scan(&owns)
 	if !owns {
+		log.Println("[habits-flow] [ToggleToday] Error: Habit not found or access denied")
 		c.JSON(http.StatusNotFound, gin.H{"error": "habit not found"})
 		return
 	}
+
+	log.Println("[habits-flow] [ToggleToday] 3. Checking if habit is already completed today")
 
 	var already bool
 	_ = h.db.QueryRow(c, `
