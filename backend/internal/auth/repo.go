@@ -155,6 +155,13 @@ func (r *Repo) SetPassword(ctx context.Context, userID, passwordHash, displayNam
 	return err
 }
 
+func (r *Repo) UpdateUserPassword(ctx context.Context, userID, passwordHash, displayName, themePreference string) error {
+	_, err := r.db.Exec(ctx, `
+		update users set password_hash = $1, display_name = nullif($2, ''), theme_preference = $3 where id = $4
+	`, passwordHash, displayName, themePreference, userID)
+	return err
+}
+
 func (r *Repo) MarkOnboardingCompleted(ctx context.Context, userID string) error {
 	_, err := r.db.Exec(ctx, `update users set onboarding_completed = true where id = $1`, userID)
 	return err
