@@ -11,17 +11,19 @@ MIGRATIONS_DIR=internal/db/migrations
 test:
 	go test ./... -v
 
+MIGRATE_DATABASE_URL := $(or $(DATABASE_URL_UNPOOLED),$(DATABASE_URL))
+
 migrate-up:
-	migrate -path $(MIGRATIONS_DIR) -database "$(DATABASE_URL)" up
+	migrate -path $(MIGRATIONS_DIR) -database "$(MIGRATE_DATABASE_URL)" up
 
 migrate-down:
-	migrate -path $(MIGRATIONS_DIR) -database "$(DATABASE_URL)" down
+	migrate -path $(MIGRATIONS_DIR) -database "$(MIGRATE_DATABASE_URL)" down
 
 migrate-down-1:
-	migrate -path $(MIGRATIONS_DIR) -database "$(DATABASE_URL)" down 1
+	migrate -path $(MIGRATIONS_DIR) -database "$(MIGRATE_DATABASE_URL)" down 1
 
 migrate-version:
-	migrate -path $(MIGRATIONS_DIR) -database "$(DATABASE_URL)" version
+	migrate -path $(MIGRATIONS_DIR) -database "$(MIGRATE_DATABASE_URL)" version
 
 # Usage: make migrate-new name=add_something
 migrate-new:

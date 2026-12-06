@@ -26,16 +26,22 @@ import (
 )
 
 func main() {
-	_ = godotenv.Load() // no-op in production if there's no .env file
+	// Load local env files if present (no-op in production).
+	// Root .env.local (managed by `neon deploy`) takes precedence over backend/.env.
+	for _, envFile := range []string{".env.local", "../.env.local", ".env", "../.env"} {
+		_ = godotenv.Load(envFile)
+	}
 
 	cfg := config.Load()
 
-	if err := db.RunMigrations(cfg.DatabaseURL); err != nil {
+	// Use the direct/unpooled connection for schema migrations and the pooled
+	// connection for application queries (per Neon Postgres best practices).
+	if err := db.RunMigrations(cfg.DatabaseURLUnpooled); err != nil {
 		log.Fatalf("migrations failed: %v", err)
 	}
 
 	ctx := context.Background()
-	pool, err := db.Connect(ctx, cfg.DatabaseURL)
+	pool, err := db.ConnectWithOptions(ctx, cfg.DatabaseURL, cfg.DBDebug)
 	if err != nil {
 		log.Fatalf("database connection failed: %v", err)
 	}
@@ -60,7 +66,7 @@ func main() {
 	r := gin.Default()
 
 	r.Use(cors.New(cors.Config{
-		AllowOrigins:     []string{cfg.FrontendURL},
+		AllowOrigins:     cfg.AllowedOrigins,
 		AllowMethods:     []string{"GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"},
 		AllowHeaders:     []string{"Origin", "Content-Type", "Authorization"},
 		AllowCredentials: true,

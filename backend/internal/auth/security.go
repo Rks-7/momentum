@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math/big"
-	"os"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -20,11 +19,8 @@ func CheckPassword(hash, plain string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(plain)) == nil
 }
 
-// GenerateOTP returns a 6-digit numeric code as a string, e.g. "042917".
+// GenerateOTP returns a cryptographically random 6-digit numeric code, e.g. "042917".
 func GenerateOTP() (string, error) {
-	if os.Getenv("SMTP_HOST") == "" {
-		return "123456", nil
-	}
 	max := big.NewInt(1000000)
 	n, err := rand.Int(rand.Reader, max)
 	if err != nil {

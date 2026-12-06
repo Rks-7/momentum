@@ -22,18 +22,29 @@ Every module follows the same pattern: `internal/<module>/models.go` (DTOs) → 
 
 ## Local development
 
-### 1. Backend
+### Quick start (both backend + frontend)
+1. Ensure you have a PostgreSQL database (either local Postgres, e.g. `createdb momentum`, or a free Neon/Supabase database).
+2. Configure `backend/.env` (copy from `backend/.env.example`) and set `DATABASE_URL`. Leave `BREVO_API_KEY`, `RESEND_API_KEY`, and `SMTP_HOST` blank in local dev to print OTP codes directly in the backend terminal.
+3. Run both servers together from the repo root:
+```bash
+./dev.sh
+# or: make dev
+```
+
+### Manual setup
+
+#### 1. Backend
 ```bash
 cd backend
-cp .env.example .env   # fill in DATABASE_URL, JWT_SECRET, SMTP_*
-go mod tidy             # resolves exact versions + generates go.sum
+cp .env.example .env   # fill in DATABASE_URL, JWT_SECRET, and optional email settings
+go mod tidy
 go run ./cmd/server
 ```
 Migrations run automatically on startup. Runs on `http://localhost:8080`; health check at `GET /healthz`.
 
 Run tests: `make test` (or `go test ./... -v`).
 
-### 2. Frontend
+#### 2. Frontend
 ```bash
 cd frontend
 cp .env.example .env.local   # VITE_API_URL=http://localhost:8080
@@ -51,13 +62,32 @@ make migrate-new name=add_something
 make migrate-down-1
 ```
 
-## Deploying for ~$0/month
+## Deploying for $0/month (All Free Tiers)
 
-1. **Database (Aiven)**: Create a free PostgreSQL instance on Aiven. Get the connection URI and set it as `DATABASE_URL` for your backend.
-2. **Backend (Render)**: Push `backend/` to Render (Free Web Service). Set the Build Command to `go build -o main ./cmd/api` and Start Command to `./main`. Add environment variables from `.env.example`.
-3. **Frontend (Vercel)**: Push `frontend/` to Vercel (Hobby Tier). Set the `VITE_API_URL` environment variable to your deployed Render URL.
-4. **CORS Configuration**: Once Vercel generates your frontend URL, update the backend's `FRONTEND_URL` on Render to match, so CORS allows the requests.
-5. **Email**: Use a real Gmail App Password or a free Resend/Brevo account for OTP delivery in production.
+Recommended stack (no credit card required for DB/Frontend/Email):
+
+1. **Database — Neon (Free Tier)** or **Supabase (Free Tier)**:
+   - **Neon** (`neon.tech`): 0.5 GB Postgres, never permanently pauses, standard connection string with `?sslmode=require`.
+   - **Supabase**: Use the **Session Pooler** connection string (port `5432`) so `golang-migrate` and prepared statements work cleanly.
+2. **Email / OTP Service — Brevo (Free Tier)** or **Resend (Free Tier)**:
+   - **Brevo** (`brevo.com`): 300 emails/day free forever over HTTPS (no SMTP port blocking on free cloud hosts, and lets you verify a single Gmail sender without buying a domain). Set `BREVO_API_KEY` and `EMAIL_FROM=Momentum <your-verified@gmail.com>`.
+   - **Resend** (`resend.com`): 3,000 emails/month free over HTTPS. Set `RESEND_API_KEY` and `EMAIL_FROM`.
+   - **Gmail SMTP**: Works locally and on hosts that allow outbound port `587` (`SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USER`, `SMTP_PASS`).
+3. **Backend — Render (Free Web Service)** (or **Koyeb** via `backend/Dockerfile`):
+   - Connect your GitHub repo on Render (a `render.yaml` Blueprint is included at the repo root).
+   - **Root Directory**: `backend`
+   - **Build Command**: `go build -o main ./cmd/server`
+   - **Start Command**: `./main`
+   - **Health Check Path**: `/healthz`
+   - **Environment Variables**: `DATABASE_URL`, `JWT_SECRET`, `FRONTEND_URL`, plus `BREVO_API_KEY` (or `RESEND_API_KEY` / `SMTP_*`) and `EMAIL_FROM`.
+   - *(Note: Render's free web service sleeps after 15 minutes of inactivity; the first request takes ~30–50s to wake up. Koyeb's free service also supports `backend/Dockerfile`.)*
+4. **Frontend — Vercel (Hobby Tier)** or **Cloudflare Pages**:
+   - Connect your GitHub repo and set **Root Directory** to `frontend`.
+   - **Build Command**: `npm run build`, **Output Directory**: `dist`.
+   - Set environment variable `VITE_API_URL` to your deployed backend URL (e.g. `https://momentum-backend.onrender.com`).
+   - SPA routing rewrites are preconfigured via `frontend/vercel.json` and `frontend/public/_redirects`.
+5. **CORS**:
+   - Once your frontend URL is live, set `FRONTEND_URL` on the backend to your exact frontend origin (comma-separated if you want multiple, e.g. `https://your-app.vercel.app,http://localhost:5173`).
 
 ## Security Architecture
 

@@ -4,31 +4,35 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/tracelog"
 )
 
-// dbLogger acts as a bridge between pgx tracelog and the standard Go logger
+// dbLogger acts as a bridge between pgx tracelog and the standard Go logger.
 type dbLogger struct{}
 
 func (l *dbLogger) Log(ctx context.Context, level tracelog.LogLevel, msg string, data map[string]any) {
 	sql, hasSQL := data["sql"]
-	args := data["args"]
 	duration, hasDuration := data["time"]
 
 	if hasSQL && hasDuration {
-		// Log detailed query success/execution time
-		log.Printf("[DB SUCCESS] %v | Query: %v | Args: %v", duration.(time.Duration), sql, args)
+		log.Printf("[DB] %v | Query: %v", duration.(time.Duration), sql)
 	} else if level == tracelog.LogLevelError {
-		// Log detailed errors
 		log.Printf("[DB ERROR] %s | Data: %v", msg, data)
 	}
 }
 
-// Connect opens a pooled connection to Postgres with tracing enabled.
+// Connect opens a pooled connection to Postgres.
 func Connect(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
+	return ConnectWithOptions(ctx, databaseURL, false)
+}
+
+// ConnectWithOptions opens a pooled connection to Postgres with optional query tracing.
+func ConnectWithOptions(ctx context.Context, databaseURL string, debug bool) (*pgxpool.Pool, error) {
 	if databaseURL == "" {
 		return nil, fmt.Errorf("DATABASE_URL is not set")
 	}
@@ -38,10 +42,19 @@ func Connect(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
 
-	// Attach the query logger
+	// PgBouncer transaction-pooling endpoints (e.g. Supabase port 6543) do not
+	// support implicit prepared statements across transactions.
+	if strings.Contains(databaseURL, ":6543") {
+		config.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
+	}
+
+	logLevel := tracelog.LogLevelError
+	if debug {
+		logLevel = tracelog.LogLevelInfo
+	}
 	config.ConnConfig.Tracer = &tracelog.TraceLog{
 		Logger:   &dbLogger{},
-		LogLevel: tracelog.LogLevelInfo, // Info level logs executed queries
+		LogLevel: logLevel,
 	}
 
 	pool, err := pgxpool.NewWithConfig(ctx, config)
